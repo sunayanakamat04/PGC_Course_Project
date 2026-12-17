@@ -78,6 +78,30 @@ Before comparing the implementations, here are three key GPU terms:
 
 In `embag_naive`, thread 0 reads row `idx_bag0[0]` while thread 1 reads row `idx_bag1[0]` — two completely different memory regions. Each thread triggers separate memory transactions. In `embag_warp`, all 32 threads in a warp cooperate on the **same** bag and the **same** row `idx[i]`, reading 32 consecutive `float32` values (128 bytes) in one coalesced request.
 
+### Architecture Diagram
+
+```mermaid
+flowchart TD
+    CFG["Config: V, D, B, avg_len, pattern, lens, mode"] --> GEN["make_data: Host Buffers"]
+    GEN --> E["Embedding Table E (V x D, float32)"]
+    GEN --> IDX["Flattened Indices idx (int32)"]
+    GEN --> OFF["Bag Offsets off (B + 1, int32)"]
+
+    E & IDX & OFF --> CPU["CPU Reference: cpu_embedding_bag (1 thread)"]
+    E & IDX & OFF --> H2D["cudaMemcpy Host to Device (dE, dIdx, dOff)"]
+
+    H2D --> NAIVE["CUDA Naive: embag_naive (1 thread per bag, uncoalesced reads)"]
+    H2D --> WARP["CUDA Warp: embag_warp (1 warp / 32 lanes per bag, lane L -> d = L, L+32, ...)"]
+
+    NAIVE --> D2H1["cudaMemcpy D2H (out_naive)"]
+    WARP --> D2H2["cudaMemcpy D2H (out_warp)"]
+
+    CPU --> REF["Reference Output ref (B x D)"]
+    REF & D2H1 & D2H2 --> VERIFY["Verification & Timing: max_rel_err < 1e-4, cpu_median_ms, gpu_median_ms"]
+    VERIFY --> CSV["results/results.csv"]
+    CSV --> PLOTS["scripts/plot_results.py -> time_comparison.png & speedup.png"]
+```
+
 ---
 
 ## 6. Hardware and Software
